@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="UTF-8">
+  <title>Stellar Tarot</title>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <style>
+    :root {
+      --milk-white: rgba(255, 255, 255, 0.95);
+      --border-white: rgba(255, 255, 255, 0.15);
+    }
+
+    body {
+      margin: 0;
+      background: #000;
+      overflow: hidden;
+      color: var(--milk-white);
+      font-family: 'Segoe UI', sans-serif;
+    }
+
+    /* 1. 画布层：星空与粒子 */
+    #starfield {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+    }
+
+    #particle_canvas {
+      position: fixed;
+      inset: 0;
+      z-index: 4000;
+      pointer-events: none;
+    }
+
+    /* 2. 引导与顶部 UI */
+    #entry_overlay {
+      position: fixed;
+      inset: 0;
+      background: #000;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      transition: opacity 1s;
+    }
+
+    #entry_overlay.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    #start_btn {
+      padding: 15px 40px;
+      border: 1px solid #fff;
+      background: transparent;
+      color: #fff;
+      letter-spacing: 5px;
+      cursor: pointer;
+      border-radius: 2px;
+      transition: all 0.3s;
+    }
+
+    #start_btn:hover {
+      background: #fff;
+      color: #000;
+      box-shadow: 0 0 30px #fff;
+    }
+
+    #header_zone {
+      position: fixed;
+      top: 0;
+      width: 100%;
+      height: 95px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0 40px;
+      z-index: 2000;
+      backdrop-filter: blur(15px);
+      box-sizing: border-box;
+      border-bottom: 1px solid var(--border-white);
+    }
+
+    #collection_zone {
+      display: flex;
+      gap: 12px;
+      justify-content: center;
+      flex-grow: 1;
+    }
+
+    .collected-card {
+      width: 42px;
+      height: 72px;
+      border: 1px solid var(--border-white);
+      border-radius: 4px;
+      object-fit: cover;
+    }
+
+    .collected-card.is-reversed {
+      transform: rotate(180deg);
+    }
+
+    /* 3. 传送带容器 */
+    #conveyor {
+      position: absolute;
+      width: 100vw;
+      height: 100vh;
+      z-index: 10;
+      pointer-events: none;
+    }
+
+    .card-wrapper {
+      position: absolute;
+      width: 140px;
+      height: 240px;
+      top: 50%;
+      margin-top: -120px;
+      transform-style: preserve-3d;
+      will-change: transform;
+    }
+
+    .card-wrapper.is-aimed {
+      z-index: 50;
+    }
+
+    .card-wrapper.is-aimed .card-back {
+      border-color: #fff;
+      box-shadow: 0 0 35px rgba(255, 255, 255, 0.7), inset 0 0 10px rgba(255, 255, 255, 0.2);
+      transform: scale(1.1) translateY(-20px);
+    }
+
+    .card {
+      width: 100%;
+      height: 100%;
+      position: relative;
+      transform-style: preserve-3d;
+      transition: transform 0.6s;
+    }
+
+    .card-face {
+      position: absolute;
+      width: 100%;
+      height: 100%;
+      backface-visibility: hidden;
+      border-radius: 12px;
+      border: 1px solid var(--border-white);
+    }
+
+    .card-back {
+      background: #0a0a0c;
+      background-image: url('./assets/card_back.jpg');
+      background-size: cover;
+      background-position: center;
+      transition: all 0.4s cubic-bezier(0.165, 0.84, 0.44, 1);
+    }
+
+    .card-front {
+      background: #fff;
+      transform: rotateY(180deg);
+    }
+
+    .card-front img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      border-radius: 11px;
+    }
+
+    .phantom-card {
+      position: fixed;
+      z-index: 3000;
+      pointer-events: none;
+      transform-style: preserve-3d;
+      transition: all 0.7s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .phantom-card.active {
+      left: 50% !important;
+      top: 50% !important;
+      margin-left: -70px;
+      margin-top: -120px;
+    }
+
+    .phantom-card.active .card {
+      transform: rotateY(180deg) scale(2.2);
+      box-shadow: 0 0 80px rgba(255, 255, 255, 0.4);
+    }
+
+    .phantom-card.is-reversed img {
+      transform: rotate(180deg);
+    }
+
+    #magic_cursor {
+      position: absolute;
+      width: 20px;
+      height: 20px;
+      background: #fff;
+      border-radius: 50%;
+      pointer-events: none;
+      z-index: 5000;
+      box-shadow: 0 0 20px #fff;
+      display: none;
+    }
+
+    #input_video {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
+    }
+  </style>
+</head>
+
+<body>
+
+  <canvas id="starfield"></canvas>
+  <canvas id="particle_canvas"></canvas>
+
+  <div id="entry_overlay">
+    <h1 style="letter-spacing: 15px; font-weight: 100; margin-bottom: 30px;">TAROT WITHS</h1>
+    <button id="start_btn">开始</button>
+  </div>
+
+  <div id="header_zone">
+    <div style="width: 40px; cursor: pointer; opacity: 0.4; font-size: 20px;" onclick="location.reload()">↺</div>
+    <div id="collection_zone"></div>
+    <div style="width: 40px;"></div>
+  </div>
+
+  <div id="magic_cursor"></div>
+  <div id="conveyor"></div>
+  <video id="input_video" autoplay playsinline></video>
+
+  <script>
+    const starCanvas = document.getElementById('starfield');
+    const partCanvas = document.getElementById('particle_canvas');
+    const starCtx = starCanvas.getContext('2d');
+    const partCtx = partCanvas.getContext('2d');
+    const conveyor = document.getElementById('conveyor');
+    const collectionZone = document.getElementById('collection_zone');
+    const cursor = document.getElementById('magic_cursor');
+    const videoElement = document.getElementById('input_video');
+
+    let scrollOffset = 0;
+    let currentSpeed = 0;
+    let isLocked = false;
+    let isDisplaying = false;
+    let activePhantom = null;
+
+    const cardCount = 8;
+    const cardSpacing = 240;
+    const loopWidth = cardCount * cardSpacing;
+    let cardsData = [];
+
+    // --- 1. 背景星空系统 ---
+    let stars = [];
+    function resize() {
+      starCanvas.width = partCanvas.width = window.innerWidth;
+      starCanvas.height = partCanvas.height = window.innerHeight;
+    }
+    window.onresize = resize; resize();
+    for (let i = 0; i < 150; i++) stars.push({ x: Math.random() * innerWidth, y: Math.random() * innerHeight, r: Math.random() * 1.2, v: Math.random() * 0.2 + 0.1 });
+    function drawStars() {
+      starCtx.clearRect(0, 0, innerWidth, innerHeight);
+      starCtx.fillStyle = "rgba(255,255,255,0.8)";
+      stars.forEach(s => {
+        starCtx.beginPath(); starCtx.arc(s.x, s.y, s.r, 0, Math.PI * 2); starCtx.fill();
+        s.y -= s.v; if (s.y < 0) s.y = innerHeight;
+      });
+      requestAnimationFrame(drawStars);
+    }
+    drawStars();
+
+    // --- 2. 向上飘散粒子系统 ---
+    let particles = [];
+    class Particle {
+      constructor(x, y) {
+        this.x = x; this.y = y;
+        this.vx = (Math.random() - 0.5) * 2;
+        this.vy = -Math.random() * 3 - 1;
+        this.alpha = 1;
+        this.size = Math.random() * 2 + 0.5;
+        this.life = 0.01 + Math.random() * 0.01;
+      }
+      draw() {
+        partCtx.fillStyle = `rgba(255, 255, 255, ${this.alpha})`;
+        partCtx.beginPath(); partCtx.arc(this.x, this.y, this.size, 0, Math.PI * 2); partCtx.fill();
+        this.x += this.vx; this.y += this.vy;
+        this.alpha -= this.life;
+      }
+    }
+    function updateParticles() {
+      partCtx.clearRect(0, 0, innerWidth, innerHeight);
+      particles = particles.filter(p => p.alpha > 0);
+      particles.forEach(p => p.draw());
+      requestAnimationFrame(updateParticles);
+    }
+    updateParticles();
+
+    // --- 3. 初始化无限循环容器 ---
+    for (let i = 0; i < cardCount; i++) {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'card-wrapper';
+      wrapper.innerHTML = `<div class="card"><div class="card-face card-back"></div><div class="card-face card-front"><img></div></div>`;
+      conveyor.appendChild(wrapper);
+      cardsData.push({ el: wrapper, baseX: i * cardSpacing });
+    }
+
+    function animateConveyor() {
+      if (!isLocked && !isDisplaying) {
+        scrollOffset += currentSpeed;
+      }
+
+      const viewWidth = window.innerWidth;
+      const centerX = viewWidth / 2 - 70;
+
+      cardsData.forEach(item => {
+        let x = (item.baseX + scrollOffset) % loopWidth;
+        if (x < 0) x += loopWidth;
+        let finalX = x - (loopWidth / 2) + (viewWidth / 2);
+
+        item.el.style.setProperty('--tx', `${finalX}px`);
+
+        // 只有不处于 Aimed 状态时才由循环接管 transform
+        if (!item.el.classList.contains('is-aimed')) {
+          item.el.style.transform = `translateX(${finalX}px)`;
+        }
+
+        // 核心修复：锁定中（fading）或者已隐藏时不执行公式计算，保持手动设置的透明度
+        if (!item.el.dataset.hidden && !item.el.dataset.fading) {
+          const dist = Math.abs(finalX - centerX);
+          const baseOpacity = 1 - (dist / (viewWidth * 0.6));
+          item.el.style.opacity = Math.max(0.1, baseOpacity);
+        }
+
+        item.el.style.visibility = item.el.dataset.hidden ? 'hidden' : (item.el.style.opacity < 0.05 ? 'hidden' : 'visible');
+      });
+      requestAnimationFrame(animateConveyor);
+    }
+    animateConveyor();
+
+    // --- 4. 手势识别系统 ---
+    const hands = new Hands({ locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}` });
+    hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.8 });
+
+    hands.onResults((results) => {
+      if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+        if (!isDisplaying) {
+          isLocked = false;
+          document.querySelectorAll('.card-wrapper').forEach(w => w.classList.remove('is-aimed'));
+        }
+        return;
+      }
+      const lm = results.multiHandLandmarks[0];
+      const curX = (1 - lm[8].x) * window.innerWidth;
+      const curY = lm[8].y * window.innerHeight;
+      cursor.style.left = curX + 'px'; cursor.style.top = curY + 'px';
+
+      const isAimingMode = lm[8].y < lm[6].y && lm[12].y > lm[10].y;
+      const isPinching = Math.sqrt(Math.pow(lm[8].x - lm[4].x, 2) + Math.pow(lm[8].y - lm[4].y, 2)) < 0.05;
+
+      if (isDisplaying) {
+        if (!isPinching && activePhantom) releaseCard();
+        return;
+      }
+
+      if (isAimingMode) {
+        isLocked = true;
+        document.querySelectorAll('.card-wrapper').forEach(w => {
+          const r = w.getBoundingClientRect();
+          if (curX > r.left - 20 && curX < r.right + 20 && curY > r.top - 20 && curY < r.bottom + 20 && !w.dataset.hidden) {
+            w.classList.add('is-aimed');
+            if (isPinching) startFlip(w);
+          } else { w.classList.remove('is-aimed'); }
+        });
+      } else {
+        isLocked = false;
+        document.querySelectorAll('.card-wrapper').forEach(w => w.classList.remove('is-aimed'));
+        currentSpeed = (lm[8].x - 0.5) * 45;
+      }
+    });
+
+    // --- 5. 核心交互函数 ---
+    function startFlip(el) {
+      if (isDisplaying) return;
+      isDisplaying = true;
+
+      const rect = el.getBoundingClientRect();
+
+      // 第一阶段：本体瞬间消失动画
+      el.style.transition = "all 0.4s cubic-bezier(0.4, 0, 1, 1)";
+      el.style.opacity = "0";
+      el.style.transform = `translateX(${el.style.getPropertyValue('--tx')}) scale(0) rotate(15deg)`;
+
+      // 第二阶段：彻底消失后（400ms）再启动影子卡
+      setTimeout(() => {
+        el.dataset.hidden = "true";
+
+        const cardId = Math.floor(Math.random() * 78) + 1;
+        const isReversed = Math.random() < 0.5;
+        const imgUrl = `./assets/cards/${cardId}.webp`;
+
+        const phantom = document.createElement('div');
+        phantom.className = `phantom-card ${isReversed ? 'is-reversed' : ''}`;
+        phantom.dataset.img = imgUrl;
+
+        phantom.style.cssText = `width: 140px; height: 240px; left: ${rect.left}px; top: ${rect.top}px; opacity: 0;`;
+
+        phantom.innerHTML = `
+          <div class="card">
+            <div class="card-face card-back"></div>
+            <div class="card-front card-face">
+              <img src="${imgUrl}" style="width:100%;height:100%;object-fit:cover;border-radius:11px;">
+            </div>
+          </div>
+        `;
+
+        document.body.appendChild(phantom);
+        activePhantom = phantom;
+
+        requestAnimationFrame(() => {
+          setTimeout(() => {
+            phantom.style.opacity = "1";
+            phantom.classList.add('active');
+          }, 50);
+        });
+      }, 400);
+    }
+
+    function releaseCard() {
+      const p = activePhantom; activePhantom = null;
+      const rect = p.getBoundingClientRect();
+
+      for (let i = 0; i < 80; i++) {
+        particles.push(new Particle(rect.left + Math.random() * rect.width, rect.top + Math.random() * rect.height));
+      }
+
+      p.style.transition = 'opacity 0.5s, transform 0.6s ease-in';
+      p.style.opacity = '0';
+      p.style.transform = 'translateY(-120px) scale(1.1) rotateY(180deg)';
+
+      setTimeout(() => {
+        const img = document.createElement('img');
+        img.src = p.dataset.img;
+        img.className = `collected-card ${p.classList.contains('is-reversed') ? 'is-reversed' : ''}`;
+        collectionZone.prepend(img);
+
+        p.remove();
+
+        // 核心修复：归位逻辑
+        document.querySelectorAll('.card-wrapper').forEach(w => {
+          if (w.dataset.hidden) {
+            // 1. 立即锁定透明度权重，防止闪烁
+            w.dataset.fading = "true";
+            delete w.dataset.hidden;
+
+            // 2. 瞬间重置位置，无动画移动到当前传送带应在的位置
+            w.style.transition = "none";
+            w.style.opacity = "0";
+            w.style.transform = "";
+
+            // 强制触发回流以应用 transition:none
+            void w.offsetWidth;
+
+            // 3. 开始平滑淡入
+            requestAnimationFrame(() => {
+              w.style.transition = "opacity 0.8s ease-out";
+              w.style.opacity = "1";
+
+              // 4. 淡入结束后释放锁定权重
+              setTimeout(() => {
+                delete w.dataset.fading;
+                w.style.transition = "";
+              }, 850);
+            });
+          }
+        });
+
+        isLocked = false;
+        isDisplaying = false;
+      }, 600);
+    }
+
+    document.getElementById('start_btn').onclick = () => {
+      document.getElementById('entry_overlay').classList.add('hidden');
+      cursor.style.display = 'block';
+      const camera = new Camera(videoElement, {
+        onFrame: async () => { await hands.send({ image: videoElement }); },
+        width: 1280, height: 720
+      });
+      camera.start();
+    };
+  </script>
+</body>
+
+</html>
